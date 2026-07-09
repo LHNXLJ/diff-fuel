@@ -5,6 +5,8 @@
 #include "std_msgs/Empty.h"
 #include "visualization_msgs/Marker.h"
 #include <ros/ros.h>
+#include <traj_utils/PolyTraj.h>
+#include <optimizer/poly_traj_utils.hpp>
 #include <poly_traj/polynomial_traj.h>
 #include <active_perception/perception_utils.h>
 
@@ -23,10 +25,12 @@ quadrotor_msgs::PositionCommand cmd;
 
 // Info of generated traj
 vector<NonUniformBspline> traj_;
+shared_ptr<poly_traj::Trajectory> minco_traj_;
 double traj_duration_;
 ros::Time start_time_;
 int traj_id_;
 int pub_traj_id_;
+double last_yaw_, last_yawdot_, time_forward_;
 
 shared_ptr<PerceptionUtils> percep_utils_;
 
@@ -254,30 +258,137 @@ void bsplineCallback(const bspline::BsplineConstPtr& msg) {
   }
 }
 
+void polyTrajCallback(const traj_utils::PolyTrajConstPtr& msg) {
+  if (msg->traj_id <= traj_id_) {
+    ROS_ERROR("[FUEL_MINCO_SERVER] out of order PolyTraj.");
+    return;
+  }
+  if (msg->order != 5) {
+    ROS_ERROR("[FUEL_MINCO_SERVER] Only support trajectory order equals 5 now.");
+    return;
+  }
+  if (msg->duration.size() * (msg->order + 1) != msg->coef_x.size() ||
+      msg->coef_x.size() != msg->coef_y.size() || msg->coef_x.size() != msg->coef_z.size()) {
+    ROS_ERROR("[FUEL_MINCO_SERVER] Wrong PolyTraj parameters: piece_num=%zu, coef_x=%zu, "
+              "coef_y=%zu, coef_z=%zu",
+              msg->duration.size(), msg->coef_x.size(), msg->coef_y.size(), msg->coef_z.size());
+    return;
+  }
+
+  const int piece_nums = msg->duration.size();
+  vector<double> durations(piece_nums);
+  vector<poly_traj::CoefficientMat> coeff_mats(piece_nums);
+
+  for (int i = 0; i < piece_nums; ++i) {
+    const int i6 = i * 6;
+    coeff_mats[i].row(0) << msg->coef_x[i6 + 0], msg->coef_x[i6 + 1], msg->coef_x[i6 + 2],
+        msg->coef_x[i6 + 3], msg->coef_x[i6 + 4], msg->coef_x[i6 + 5];
+    coeff_mats[i].row(1) << msg->coef_y[i6 + 0], msg->coef_y[i6 + 1], msg->coef_y[i6 + 2],
+        msg->coef_y[i6 + 3], msg->coef_y[i6 + 4], msg->coef_y[i6 + 5];
+    coeff_mats[i].row(2) << msg->coef_z[i6 + 0], msg->coef_z[i6 + 1], msg->coef_z[i6 + 2],
+        msg->coef_z[i6 + 3], msg->coef_z[i6 + 4], msg->coef_z[i6 + 5];
+    durations[i] = msg->duration[i];
+  }
+
+  minco_traj_.reset(new poly_traj::Trajectory(durations, coeff_mats));
+  start_time_ = msg->start_time;
+  traj_duration_ = minco_traj_->getTotalDuration();
+  traj_id_ = msg->traj_id;
+  receive_traj_ = true;
+
+  if (start_time.isZero()) {
+    ROS_WARN("[FUEL_MINCO_SERVER] start flight");
+    start_time = ros::Time::now();
+  }
+
+  ROS_INFO("[FUEL_MINCO_SERVER] Received PolyTraj id=%d, piece_num=%d, duration=%.3f",
+           traj_id_, piece_nums, traj_duration_);
+}
+
+std::pair<double, double> calculate_yaw(double t_cur, Eigen::Vector3d& pos, double dt) {
+  constexpr double YAW_DOT_MAX_PER_SEC = 2 * M_PI;
+  constexpr double YAW_DOT_DOT_MAX_PER_SEC = 5 * M_PI;
+  std::pair<double, double> yaw_yawdot(0, 0);
+
+  if (!minco_traj_ || dt <= 1e-6) {
+    yaw_yawdot.first = last_yaw_;
+    yaw_yawdot.second = 0.0;
+    return yaw_yawdot;
+  }
+
+  Eigen::Vector3d dir = t_cur + time_forward_ <= traj_duration_
+                            ? minco_traj_->getPos(t_cur + time_forward_) - pos
+                            : minco_traj_->getPos(traj_duration_) - pos;
+  double yaw_temp = dir.norm() > 0.1 ? atan2(dir(1), dir(0)) : last_yaw_;
+
+  double d_yaw = yaw_temp - last_yaw_;
+  if (d_yaw >= M_PI) {
+    d_yaw -= 2 * M_PI;
+  }
+  if (d_yaw <= -M_PI) {
+    d_yaw += 2 * M_PI;
+  }
+
+  const double ydm = d_yaw >= 0 ? YAW_DOT_MAX_PER_SEC : -YAW_DOT_MAX_PER_SEC;
+  const double yddm = d_yaw >= 0 ? YAW_DOT_DOT_MAX_PER_SEC : -YAW_DOT_DOT_MAX_PER_SEC;
+  double d_yaw_max;
+  if (fabs(last_yawdot_ + dt * yddm) <= fabs(ydm)) {
+    d_yaw_max = last_yawdot_ * dt + 0.5 * yddm * dt * dt;
+  } else {
+    double t1 = (ydm - last_yawdot_) / yddm;
+    d_yaw_max = ((dt - t1) + dt) * (ydm - last_yawdot_) / 2.0;
+  }
+
+  if (fabs(d_yaw) > fabs(d_yaw_max)) {
+    d_yaw = d_yaw_max;
+  }
+  const double yawdot = d_yaw / dt;
+
+  double yaw = last_yaw_ + d_yaw;
+  if (yaw > M_PI) yaw -= 2 * M_PI;
+  if (yaw < -M_PI) yaw += 2 * M_PI;
+
+  yaw_yawdot.first = yaw;
+  yaw_yawdot.second = yawdot;
+  last_yaw_ = yaw_yawdot.first;
+  last_yawdot_ = yaw_yawdot.second;
+
+  return yaw_yawdot;
+}
+
 void cmdCallback(const ros::TimerEvent& e) {
   // No publishing before receive traj data
   if (!receive_traj_) return;
+  if (!minco_traj_) {
+    ROS_ERROR_THROTTLE(1.0, "[FUEL_MINCO_SERVER] receive_traj_ is true but minco_traj_ is null.");
+    return;
+  }
 
   ros::Time time_now = ros::Time::now();
   double t_cur = (time_now - start_time_).toSec();
   Eigen::Vector3d pos, vel, acc, jer;
   double yaw, yawdot;
+  static ros::Time time_last = ros::Time::now();
 
   if (t_cur < traj_duration_ && t_cur >= 0.0) {
-    // Current time within range of planned traj
-    pos = traj_[0].evaluateDeBoorT(t_cur);
-    vel = traj_[1].evaluateDeBoorT(t_cur);
-    acc = traj_[2].evaluateDeBoorT(t_cur);
-    yaw = traj_[3].evaluateDeBoorT(t_cur)[0];
-    yawdot = traj_[4].evaluateDeBoorT(t_cur)[0];
-    jer = traj_[5].evaluateDeBoorT(t_cur);
+    // Current time within range of planned MINCO traj.
+    pos = minco_traj_->getPos(t_cur);
+    vel = minco_traj_->getVel(t_cur);
+    acc = minco_traj_->getAcc(t_cur);
+    jer = minco_traj_->getJer(t_cur);
+
+    std::pair<double, double> yaw_yawdot = calculate_yaw(t_cur, pos, (time_now - time_last).toSec());
+    yaw = yaw_yawdot.first;
+    yawdot = yaw_yawdot.second;
+    time_last = time_now;
   } else if (t_cur >= traj_duration_) {
     // Current time exceed range of planned traj
     // keep publishing the final position and yaw
-    pos = traj_[0].evaluateDeBoorT(traj_duration_);
+    pos = minco_traj_->getPos(traj_duration_);
     vel.setZero();
     acc.setZero();
-    yaw = traj_[3].evaluateDeBoorT(traj_duration_)[0];
+    jer.setZero();
+    yaw = last_yaw_;
     yawdot = 0.0;
 
     // Report info of the whole flight
@@ -310,6 +421,7 @@ void cmdCallback(const ros::TimerEvent& e) {
   cmd.acceleration.x = acc(0);
   cmd.acceleration.y = acc(1);
   cmd.acceleration.z = acc(2);
+  // FUEL's quadrotor_msgs/PositionCommand has no jerk field; keep jer only for local metrics.
   cmd.yaw = yaw;
   cmd.yaw_dot = yawdot;
   pos_cmd_pub.publish(cmd);
@@ -438,7 +550,9 @@ int main(int argc, char** argv) {
   ros::NodeHandle node;
   ros::NodeHandle nh("~");
 
-  ros::Subscriber bspline_sub = node.subscribe("planning/bspline", 10, bsplineCallback);
+  // Keep bsplineCallback above for rollback reference, but execute PolyTraj in the MINCO chain.
+  // ros::Subscriber bspline_sub = node.subscribe("planning/bspline", 10, bsplineCallback);
+  ros::Subscriber poly_traj_sub = node.subscribe("planning/trajectory", 10, polyTrajCallback);
   ros::Subscriber replan_sub = node.subscribe("planning/replan", 10, replanCallback);
   ros::Subscriber new_sub = node.subscribe("planning/new", 10, newCallback);
   ros::Subscriber odom_sub = node.subscribe("/odom_world", 50, odomCallbck);
@@ -454,6 +568,9 @@ int main(int argc, char** argv) {
   nh.param("traj_server/pub_traj_id", pub_traj_id_, -1);
   nh.param("fsm/replan_time", replan_time_, 0.1);
   nh.param("loop_correction/isLoopCorrection", isLoopCorrection, false);
+  nh.param("traj_server/time_forward", time_forward_, 1.5);
+  last_yaw_ = 0.0;
+  last_yawdot_ = 0.0;
 
   Eigen::Vector3d init_pos;
   nh.param("traj_server/init_x", init_pos[0], 0.0);
