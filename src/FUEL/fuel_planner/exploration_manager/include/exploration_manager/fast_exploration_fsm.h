@@ -8,6 +8,7 @@
 #include <std_msgs/Empty.h>
 #include <nav_msgs/Odometry.h>
 #include <visualization_msgs/Marker.h>
+#include <traj_utils/PolyTraj.h>
 
 #include <algorithm>
 #include <iostream>
@@ -48,11 +49,12 @@ private:
   ros::NodeHandle node_;
   ros::Timer exec_timer_, safety_timer_, vis_timer_, frontier_timer_;
   ros::Subscriber trigger_sub_, odom_sub_;
-  ros::Publisher replan_pub_, new_pub_, bspline_pub_;
+  ros::Publisher replan_pub_, new_pub_, bspline_pub_, poly_traj_pub_;
 
   /* helper functions */
   int callExplorationPlanner();
   void transitState(EXPL_STATE new_state, string pos_call);
+  traj_utils::PolyTraj mincoTraj2ROSMsg();
 
   /* ROS functions */
   void FSMCallback(const ros::TimerEvent& e);

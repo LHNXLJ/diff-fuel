@@ -57,6 +57,7 @@ void FastExplorationFSM::init(ros::NodeHandle& nh) {
   replan_pub_ = nh.advertise<std_msgs::Empty>("/planning/replan", 10);
   new_pub_ = nh.advertise<std_msgs::Empty>("/planning/new", 10);
   bspline_pub_ = nh.advertise<bspline::Bspline>("/planning/bspline", 10);
+  poly_traj_pub_ = nh.advertise<traj_utils::PolyTraj>("planning/trajectory", 10);
 }
 
 void FastExplorationFSM::FSMCallback(const ros::TimerEvent& e) {
@@ -128,6 +129,14 @@ void FastExplorationFSM::FSMCallback(const ros::TimerEvent& e) {
       double dt = (ros::Time::now() - fd_->newest_traj_.start_time).toSec();
       if (dt > 0) {
         bspline_pub_.publish(fd_->newest_traj_);
+        if (planner_manager_->minco_data_.valid_) {
+          traj_utils::PolyTraj poly_msg = mincoTraj2ROSMsg();
+          poly_traj_pub_.publish(poly_msg);
+          ROS_INFO("[FUEL_MINCO] Publish PolyTraj id=%d duration=%.3f",
+                   planner_manager_->minco_data_.traj_id_, planner_manager_->minco_data_.duration_);
+        } else {
+          ROS_WARN("[FUEL_MINCO] minco_data_ invalid, skip PolyTraj publish.");
+        }
         fd_->static_state_ = false;
         transitState(EXEC_TRAJ, "FSM");
 
@@ -206,6 +215,43 @@ int FastExplorationFSM::callExplorationPlanner() {
     fd_->newest_traj_ = bspline;
   }
   return res;
+}
+
+traj_utils::PolyTraj FastExplorationFSM::mincoTraj2ROSMsg() {
+  traj_utils::PolyTraj msg;
+  auto data = &planner_manager_->minco_data_;
+
+  if (!data->valid_) {
+    ROS_ERROR("[FUEL_MINCO] minco_data_ invalid, cannot convert PolyTraj message.");
+    return msg;
+  }
+
+  const poly_traj::Trajectory& traj = data->traj_;
+  const Eigen::VectorXd durations = traj.getDurations();
+  const int piece_num = traj.getPieceNum();
+
+  msg.drone_id = planner_manager_->pp_.drone_id_;
+  msg.traj_id = data->traj_id_;
+  msg.start_time = data->start_time_;
+  msg.order = 5;
+  msg.duration.resize(piece_num);
+  msg.coef_x.resize(6 * piece_num);
+  msg.coef_y.resize(6 * piece_num);
+  msg.coef_z.resize(6 * piece_num);
+
+  for (int i = 0; i < piece_num; ++i) {
+    msg.duration[i] = durations(i);
+
+    poly_traj::CoefficientMat cMat = traj.getPiece(i).getCoeffMat();
+    const int i6 = i * 6;
+    for (int j = 0; j < 6; ++j) {
+      msg.coef_x[i6 + j] = cMat(0, j);
+      msg.coef_y[i6 + j] = cMat(1, j);
+      msg.coef_z[i6 + j] = cMat(2, j);
+    }
+  }
+
+  return msg;
 }
 
 void FastExplorationFSM::visualize() {
