@@ -148,6 +148,22 @@ void FastExplorationFSM::FSMCallback(const ros::TimerEvent& e) {
     }
 
     case EXEC_TRAJ: {
+      if (planner_manager_->minco_data_.valid_) {
+        const double t_cur =
+            (ros::Time::now() - planner_manager_->minco_data_.start_time_).toSec();
+        const double duration = planner_manager_->minco_data_.duration_;
+
+        if (t_cur >= duration) {
+          ROS_WARN("[FUEL_MINCO] MINCO traj fully executed, replan.");
+          transitState(PLAN_TRAJ, "FSM");
+          return;
+        }
+
+        ROS_DEBUG_THROTTLE(1.0, "[FUEL_MINCO] Executing MINCO traj: t=%.3f / %.3f", t_cur,
+                           duration);
+        return;
+      }
+
       LocalTrajData* info = &planner_manager_->local_data_;
       double t_cur = (ros::Time::now() - info->start_time_).toSec();
 
