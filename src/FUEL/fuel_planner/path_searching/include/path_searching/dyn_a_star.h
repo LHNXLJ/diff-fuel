@@ -8,7 +8,7 @@
 #include <plan_env/grid_map.h>
 #include <queue>
 
-constexpr double inf = 1 >> 20;
+constexpr double kDynAStarInf = 1 >> 20;
 struct GridNode;
 typedef GridNode *GridNodePtr;
 
@@ -35,7 +35,7 @@ struct GridNode
 	};
 	Eigen::Vector3i index;
 
-	double gScore{inf}, fScore{inf};
+	double gScore{kDynAStarInf}, fScore{kDynAStarInf};
 	GridNodePtr cameFrom{NULL};
 };
 

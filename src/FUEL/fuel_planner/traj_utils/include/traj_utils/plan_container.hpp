@@ -1,5 +1,5 @@
-#ifndef _PLAN_CONTAINER_H_
-#define _PLAN_CONTAINER_H_
+#ifndef _TRAJ_UTILS_MINCO_PLAN_CONTAINER_HPP_
+#define _TRAJ_UTILS_MINCO_PLAN_CONTAINER_HPP_
 
 #include <Eigen/Eigen>
 #include <vector>

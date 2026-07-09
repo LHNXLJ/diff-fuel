@@ -21,6 +21,7 @@ find_package(catkin REQUIRED COMPONENTS
   bspline
   bspline_opt
   traj_utils
+  traj_opt
   active_perception
   cv_bridge
 )
@@ -29,7 +30,7 @@ find_package(catkin REQUIRED COMPONENTS
 catkin_package(
  INCLUDE_DIRS include
  LIBRARIES plan_manage
- CATKIN_DEPENDS plan_env path_searching bspline bspline_opt active_perception traj_utils)
+ CATKIN_DEPENDS plan_env path_searching bspline bspline_opt active_perception traj_utils traj_opt)
 
 include_directories(
   include

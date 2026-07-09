@@ -6,6 +6,7 @@
 #include <ros/ros.h>
 
 #include <bspline/non_uniform_bspline.h>
+#include <optimizer/poly_traj_utils.hpp>
 #include <poly_traj/polynomial_traj.h>
 #include <path_searching/topo_prm.h>
 #include <active_perception/traj_visibility.h>
@@ -122,6 +123,11 @@ struct PlanParameters {
   double ctrl_pt_dist;     // distance between adjacient B-spline control points
   int bspline_degree_;
   bool min_time_;
+  double polyTraj_piece_length_;
+  double feasibility_tolerance_;
+  double planning_horizon_;
+  bool use_multitopology_trajs_;
+  int drone_id_;
 
   double clearance_;
   int dynamic_;
@@ -140,6 +146,15 @@ struct LocalTrajData {
   Eigen::Vector3d start_pos_;
   NonUniformBspline position_traj_, velocity_traj_, acceleration_traj_, yaw_traj_, yawdot_traj_,
       yawdotdot_traj_;
+};
+
+struct MincoTrajData {
+  bool valid_ = false;
+  int traj_id_ = 0;
+  double duration_ = 0.0;
+  ros::Time start_time_;
+  Eigen::Vector3d start_pos_ = Eigen::Vector3d::Zero();
+  poly_traj::Trajectory traj_;
 };
 
 // structure of trajectory info

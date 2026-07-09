@@ -9,10 +9,12 @@
 #include <path_searching/topo_prm.h>
 
 #include <plan_env/edt_environment.h>
+#include <plan_env/grid_map.h>
 
 #include <active_perception/frontier_finder.h>
 #include <active_perception/heading_planner.h>
 
+#include <optimizer/poly_traj_optimizer.h>
 #include <plan_manage/plan_container.hpp>
 
 #include <ros/ros.h>
@@ -48,6 +50,7 @@ public:
 
   PlanParameters pp_;
   LocalTrajData local_data_;
+  MincoTrajData minco_data_;
   GlobalTrajData global_data_;
   MidPlanData plan_data_;
   EDTEnvironment::Ptr edt_environment_;
@@ -57,6 +60,9 @@ public:
 private:
   /* main planning algorithms & modules */
   shared_ptr<SDFMap> sdf_map_;
+  GridMap::Ptr grid_map_;
+  ego_planner::PolyTrajOptimizer::Ptr poly_traj_optimizer_;
+  ego_planner::SwarmTrajData empty_swarm_traj_;
 
   unique_ptr<KinodynamicAstar> kino_path_finder_;
   vector<BsplineOptimizer::Ptr> bspline_optimizers_;

@@ -34,6 +34,11 @@ void FastPlannerManager::initPlanModules(ros::NodeHandle& nh) {
   nh.param("manager/control_points_distance", pp_.ctrl_pt_dist, -1.0);
   nh.param("manager/bspline_degree", pp_.bspline_degree_, 3);
   nh.param("manager/min_time", pp_.min_time_, false);
+  nh.param("manager/polyTraj_piece_length", pp_.polyTraj_piece_length_, 1.5);
+  nh.param("manager/feasibility_tolerance", pp_.feasibility_tolerance_, 0.0);
+  nh.param("manager/planning_horizon", pp_.planning_horizon_, 5.0);
+  nh.param("manager/use_multitopology_trajs", pp_.use_multitopology_trajs_, false);
+  nh.param("manager/drone_id", pp_.drone_id_, -1);
 
   bool use_geometric_path, use_kinodynamic_path, use_topo_path, use_optimization,
       use_active_perception;
@@ -48,6 +53,23 @@ void FastPlannerManager::initPlanModules(ros::NodeHandle& nh) {
   sdf_map_->initMap(nh);
   edt_environment_.reset(new EDTEnvironment);
   edt_environment_->setMap(sdf_map_);
+
+  grid_map_.reset(new GridMap);
+  grid_map_->setMap(sdf_map_);
+
+  poly_traj_optimizer_.reset(new ego_planner::PolyTrajOptimizer);
+  poly_traj_optimizer_->setParam(nh);
+  poly_traj_optimizer_->setEnvironment(grid_map_);
+
+  empty_swarm_traj_.clear();
+  poly_traj_optimizer_->setSwarmTrajs(&empty_swarm_traj_);
+  poly_traj_optimizer_->setDroneId(pp_.drone_id_);
+  poly_traj_optimizer_->setUseMultitopologyTrajs(pp_.use_multitopology_trajs_);
+
+  minco_data_.valid_ = false;
+  minco_data_.traj_id_ = 0;
+
+  ROS_INFO("[FUEL_MINCO] PolyTrajOptimizer initialized.");
 
   if (use_geometric_path) {
     path_finder_.reset(new Astar);
