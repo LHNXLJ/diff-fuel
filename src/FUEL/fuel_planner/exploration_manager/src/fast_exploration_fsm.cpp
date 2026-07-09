@@ -57,7 +57,8 @@ void FastExplorationFSM::init(ros::NodeHandle& nh) {
   replan_pub_ = nh.advertise<std_msgs::Empty>("/planning/replan", 10);
   new_pub_ = nh.advertise<std_msgs::Empty>("/planning/new", 10);
   bspline_pub_ = nh.advertise<bspline::Bspline>("/planning/bspline", 10);
-  poly_traj_pub_ = nh.advertise<traj_utils::PolyTraj>("planning/trajectory", 10);
+  poly_traj_pub_ = nh.advertise<traj_utils::PolyTraj>("/planning/trajectory", 10);
+  ROS_INFO("[FUEL_MINCO] PolyTraj publisher topic: /planning/trajectory");
 }
 
 void FastExplorationFSM::FSMCallback(const ros::TimerEvent& e) {
