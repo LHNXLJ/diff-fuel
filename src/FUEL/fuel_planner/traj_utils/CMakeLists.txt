@@ -13,16 +13,29 @@ find_package(catkin REQUIRED COMPONENTS
   poly_traj
   roscpp
   std_msgs
+  geometry_msgs
+  message_generation
   cv_bridge
 )
 
 find_package(Eigen3 REQUIRED)
 find_package(PCL 1.7 REQUIRED)
 
+add_message_files(
+  FILES
+  PolyTraj.msg
+)
+
+generate_messages(
+  DEPENDENCIES
+  std_msgs
+  geometry_msgs
+)
+
 catkin_package(
  INCLUDE_DIRS include
  LIBRARIES traj_utils
- CATKIN_DEPENDS path_searching bspline bspline_opt poly_traj
+ CATKIN_DEPENDS path_searching bspline bspline_opt poly_traj message_runtime std_msgs geometry_msgs
 #  DEPENDS system_lib
 )
 
