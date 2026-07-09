@@ -349,24 +349,39 @@ bool FastPlannerManager::planExploreTrajMinco(
   const bool success = poly_traj_optimizer_->optimizeTrajectory(
       headState, tailState, innerPs, piece_dur_vec, final_cost);
 
-  if (!success) {
+  poly_traj::Trajectory result_traj;
+  bool optimized = false;
+  if (success) {
+    ROS_INFO("[FUEL_MINCO] PolyTrajOptimizer succeeded.");
+    result_traj = poly_traj_optimizer_->getMinJerkOpt().getTraj();
+    optimized = true;
+  } else {
+    ROS_WARN("[FUEL_MINCO] PolyTrajOptimizer failed, fallback to raw MinJerkOpt.");
+    poly_traj::MinJerkOpt fallback_mjo;
+    fallback_mjo.reset(headState, tailState, piece_nums);
+    fallback_mjo.generate(innerPs, piece_dur_vec);
+    result_traj = fallback_mjo.getTraj();
+  }
+
+  const double result_duration = result_traj.getTotalDuration();
+  if (result_duration <= 1e-6) {
     minco_data_.valid_ = false;
-    ROS_WARN("[FUEL_MINCO] PolyTrajOptimizer failed.");
+    ROS_ERROR("[FUEL_MINCO] Fallback MinJerkOpt generated invalid trajectory.");
     return false;
   }
 
-  poly_traj::Trajectory traj = poly_traj_optimizer_->getMinJerkOpt().getTraj();
-  minco_data_.traj_ = traj;
+  minco_data_.traj_ = result_traj;
   minco_data_.duration_ = minco_data_.traj_.getTotalDuration();
   minco_data_.start_time_ = ros::Time::now();
   minco_data_.start_pos_ = start_pos;
   minco_data_.traj_id_ += 1;
   minco_data_.valid_ = true;
 
-  ROS_INFO("[FUEL_MINCO] MINCO trajectory generated: path_size=%zu, path_len=%.3f, "
-           "piece_nums=%d, inner_pts=%d, total_time=%.3f, duration=%.3f, cost=%.3f",
-           truncated_path.size(), path_len, piece_nums, static_cast<int>(innerPs.cols()),
-           total_time, minco_data_.duration_, final_cost);
+  ROS_INFO("[FUEL_MINCO] MINCO trajectory generated: optimized=%s, path_size=%zu, "
+           "path_len=%.3f, piece_nums=%d, inner_pts=%d, total_time=%.3f, duration=%.3f, "
+           "cost=%.3f",
+           optimized ? "true" : "false", truncated_path.size(), path_len, piece_nums,
+           static_cast<int>(innerPs.cols()), total_time, minco_data_.duration_, final_cost);
 
   return true;
 }
