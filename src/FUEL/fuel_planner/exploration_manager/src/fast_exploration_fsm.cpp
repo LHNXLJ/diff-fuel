@@ -393,6 +393,12 @@ void FastExplorationFSM::triggerCallback(const nav_msgs::PathConstPtr& msg) {
 
 void FastExplorationFSM::safetyCallback(const ros::TimerEvent& e) {
   if (state_ == EXPL_STATE::EXEC_TRAJ) {
+    if (planner_manager_->minco_data_.valid_) {
+      ROS_WARN_THROTTLE(
+          1.0, "[FUEL_MINCO] Skip legacy B-spline safety collision check during MINCO execution.");
+      return;
+    }
+
     // Check safety and trigger replan if necessary
     double dist;
     bool safe = planner_manager_->checkTrajCollision(dist);
