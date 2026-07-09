@@ -96,6 +96,22 @@ void FastExplorationFSM::FSMCallback(const ros::TimerEvent& e) {
 
         fd_->start_yaw_(0) = fd_->odom_yaw_;
         fd_->start_yaw_(1) = fd_->start_yaw_(2) = 0.0;
+      } else if (planner_manager_->minco_data_.valid_) {
+        const double duration = planner_manager_->minco_data_.duration_;
+        if (duration <= 1e-6) {
+          ROS_ERROR("[FUEL_MINCO] Invalid MINCO duration in PLAN_TRAJ.");
+          fd_->static_state_ = true;
+          return;
+        }
+
+        double t_r = (ros::Time::now() - planner_manager_->minco_data_.start_time_).toSec() +
+                     fp_->replan_time_;
+        t_r = std::max(0.0, std::min(t_r, duration));
+        fd_->start_pt_ = planner_manager_->minco_data_.traj_.getPos(t_r);
+        fd_->start_vel_ = planner_manager_->minco_data_.traj_.getVel(t_r);
+        fd_->start_acc_ = planner_manager_->minco_data_.traj_.getAcc(t_r);
+        fd_->start_yaw_(0) = fd_->odom_yaw_;
+        fd_->start_yaw_(1) = fd_->start_yaw_(2) = 0.0;
       } else {
         // Replan from non-static state, starting from 'replan_time' seconds later
         LocalTrajData* info = &planner_manager_->local_data_;
@@ -127,6 +143,16 @@ void FastExplorationFSM::FSMCallback(const ros::TimerEvent& e) {
     }
 
     case PUB_TRAJ: {
+      if (planner_manager_->minco_data_.valid_) {
+        traj_utils::PolyTraj poly_msg = mincoTraj2ROSMsg();
+        poly_traj_pub_.publish(poly_msg);
+        ROS_INFO("[FUEL_MINCO] Publish PolyTraj id=%d duration=%.3f",
+                 planner_manager_->minco_data_.traj_id_, planner_manager_->minco_data_.duration_);
+        fd_->static_state_ = false;
+        transitState(EXEC_TRAJ, "FSM");
+        return;
+      }
+
       double dt = (ros::Time::now() - fd_->newest_traj_.start_time).toSec();
       if (dt > 0) {
         bspline_pub_.publish(fd_->newest_traj_);
@@ -153,17 +179,26 @@ void FastExplorationFSM::FSMCallback(const ros::TimerEvent& e) {
             (ros::Time::now() - planner_manager_->minco_data_.start_time_).toSec();
         const double duration = planner_manager_->minco_data_.duration_;
 
+        if (duration <= 1e-6) {
+          ROS_ERROR("[FUEL_MINCO] Invalid MINCO duration in EXEC_TRAJ.");
+          transitState(PLAN_TRAJ, "FSM");
+          return;
+        }
+
         if (t_cur >= duration) {
           ROS_WARN("[FUEL_MINCO] MINCO traj fully executed, replan.");
           transitState(PLAN_TRAJ, "FSM");
           return;
         }
 
+        ROS_WARN_THROTTLE(0.5, "[FUEL_MINCO] EXEC_TRAJ handled by MINCO branch: t=%.3f / %.3f",
+                          t_cur, duration);
         ROS_DEBUG_THROTTLE(1.0, "[FUEL_MINCO] Executing MINCO traj: t=%.3f / %.3f", t_cur,
                            duration);
         return;
       }
 
+      ROS_DEBUG_THROTTLE(1.0, "[FUEL_MINCO] EXEC_TRAJ handled by legacy B-spline branch.");
       LocalTrajData* info = &planner_manager_->local_data_;
       double t_cur = (ros::Time::now() - info->start_time_).toSec();
 
@@ -204,6 +239,10 @@ int FastExplorationFSM::callExplorationPlanner() {
   // classic_);
 
   if (res == SUCCEED) {
+    if (planner_manager_->minco_data_.valid_) {
+      return res;
+    }
+
     auto info = &planner_manager_->local_data_;
     info->start_time_ = (ros::Time::now() - time_r).toSec() > 0 ? ros::Time::now() : time_r;
 
