@@ -1356,44 +1356,51 @@ namespace ego_planner
     }
 
     // quratic variance
-    Eigen::MatrixXd gdp;
-    double var;
-    // lengthVarianceWithGradCost2p(cps_.points, K, gdp, var);
-    distanceSqrVarianceWithGradCost2p(cps_.points, gdp, var);
-
-    i_dp = 0;
-    for (int i = 0; i < N; ++i)
+    if (wei_sqrvar_ > 1e-9 && N >= 3 && cps_.points.cols() >= 3)
     {
-      step = jerkOpt_.get_T1()(i) / K;
-      s1 = 0.0;
+      Eigen::MatrixXd gdp;
+      double var;
+      // lengthVarianceWithGradCost2p(cps_.points, K, gdp, var);
+      distanceSqrVarianceWithGradCost2p(cps_.points, gdp, var);
 
-      for (int j = 0; j <= K; ++j)
+      i_dp = 0;
+      for (int i = 0; i < N; ++i)
       {
-        s2 = s1 * s1;
-        s3 = s2 * s1;
-        s4 = s2 * s2;
-        s5 = s4 * s1;
-        beta0 << 1.0, s1, s2, s3, s4, s5;
-        beta1 << 0.0, 1.0, 2.0 * s1, 3.0 * s2, 4.0 * s3, 5.0 * s4;
-        alpha = 1.0 / K * j;
-        vel = jerkOpt_.get_b().block<6, 3>(i * 6, 0).transpose() * beta1;
+        step = jerkOpt_.get_T1()(i) / K;
+        s1 = 0.0;
 
-        omg = (j == 0 || j == K) ? 0.5 : 1.0;
-
-        gradViolaPc = beta0 * gdp.col(i_dp).transpose();
-        gradViolaPt = alpha * gdp.col(i_dp).transpose() * vel;
-        jerkOpt_.get_gdC().block<6, 3>(i * 6, 0) += omg * gradViolaPc;
-        gdT(i) += omg * (gradViolaPt);
-
-        s1 += step;
-        if (j != K || (j == K && i == N - 1))
+        for (int j = 0; j <= K; ++j)
         {
-          ++i_dp;
+          s2 = s1 * s1;
+          s3 = s2 * s1;
+          s4 = s2 * s2;
+          s5 = s4 * s1;
+          beta0 << 1.0, s1, s2, s3, s4, s5;
+          beta1 << 0.0, 1.0, 2.0 * s1, 3.0 * s2, 4.0 * s3, 5.0 * s4;
+          alpha = 1.0 / K * j;
+          vel = jerkOpt_.get_b().block<6, 3>(i * 6, 0).transpose() * beta1;
+
+          omg = (j == 0 || j == K) ? 0.5 : 1.0;
+
+          gradViolaPc = beta0 * gdp.col(i_dp).transpose();
+          gradViolaPt = alpha * gdp.col(i_dp).transpose() * vel;
+          jerkOpt_.get_gdC().block<6, 3>(i * 6, 0) += omg * gradViolaPc;
+          gdT(i) += omg * (gradViolaPt);
+
+          s1 += step;
+          if (j != K || (j == K && i == N - 1))
+          {
+            ++i_dp;
+          }
         }
       }
-    }
 
-    costs(3) += var;
+      costs(3) += var;
+    }
+    else if (wei_sqrvar_ > 1e-9)
+    {
+      ROS_WARN_ONCE("[FUEL_MINCO] Skip sqrvariance cost because inner point count is too small.");
+    }
   }
 
   bool PolyTrajOptimizer::obstacleGradCostP(const int i_dp,
@@ -1558,6 +1565,15 @@ namespace ego_planner
                                                             Eigen::MatrixXd &gdp,
                                                             double &var)
   {
+    if (ps.cols() < 3)
+    {
+      var = 0.0;
+      gdp.resize(3, ps.cols());
+      gdp.setZero();
+      ROS_WARN_ONCE("[FUEL_MINCO] Skip sqrvariance cost because inner point count is too small.");
+      return;
+    }
+
     int N = ps.cols() - 1;
     Eigen::MatrixXd dps = ps.rightCols(N) - ps.leftCols(N);
     Eigen::VectorXd dsqrs = dps.colwise().squaredNorm().transpose();
