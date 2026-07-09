@@ -115,6 +115,75 @@ void FastPlannerManager::setGlobalWaypoints(vector<Eigen::Vector3d>& waypoints) 
   plan_data_.global_waypoints_ = waypoints;
 }
 
+double FastPlannerManager::calcPathLength(const std::vector<Eigen::Vector3d>& path) const {
+  if (path.size() < 2) return 0.0;
+
+  double path_len = 0.0;
+  for (size_t i = 1; i < path.size(); ++i) {
+    path_len += (path[i] - path[i - 1]).norm();
+  }
+  return path_len;
+}
+
+bool FastPlannerManager::sampleInnerPtsFromPathPoints(
+    const std::vector<Eigen::Vector3d>& path, const int piece_nums, Eigen::MatrixXd& innerPs) const {
+  innerPs.resize(3, 0);
+
+  const double path_len = calcPathLength(path);
+  const int inner_num = piece_nums - 1;
+  const double segment_len = piece_nums > 0 ? path_len / static_cast<double>(piece_nums) : 0.0;
+
+  auto logFailure = [&](const int got) {
+    ROS_ERROR("[FUEL_MINCO] Failed to sample inner points: need=%d, got=%d, path_size=%zu, "
+              "path_len=%.6f, piece_nums=%d, segment_len=%.6f",
+              std::max(inner_num, 0), got, path.size(), path_len, piece_nums, segment_len);
+  };
+
+  if (path.size() < 2) {
+    logFailure(0);
+    return false;
+  }
+  if (piece_nums < 2) {
+    logFailure(0);
+    return false;
+  }
+  if (path_len <= 1e-6) {
+    logFailure(0);
+    return false;
+  }
+
+  std::vector<Eigen::Vector3d> sampled;
+  sampled.reserve(inner_num);
+
+  double accum_len = 0.0;
+  int next_k = 1;
+
+  for (size_t i = 1; i + 1 < path.size() && next_k <= inner_num; ++i) {
+    accum_len += (path[i] - path[i - 1]).norm();
+
+    if (accum_len + 1e-9 >= static_cast<double>(next_k) * segment_len) {
+      sampled.push_back(path[i]);
+      ++next_k;
+    }
+  }
+
+  if (static_cast<int>(sampled.size()) != inner_num) {
+    logFailure(static_cast<int>(sampled.size()));
+    innerPs.resize(3, 0);
+    return false;
+  }
+
+  innerPs.resize(3, inner_num);
+  for (int i = 0; i < inner_num; ++i) {
+    innerPs.col(i) = sampled[i];
+  }
+
+  ROS_INFO("[FUEL_MINCO] Sampled %d inner points from %zu path points, path_len=%.6f, "
+           "piece_nums=%d, segment_len=%.6f",
+           inner_num, path.size(), path_len, piece_nums, segment_len);
+  return true;
+}
+
 bool FastPlannerManager::checkTrajCollision(double& distance) {
   double t_now = (ros::Time::now() - local_data_.start_time_).toSec();
 

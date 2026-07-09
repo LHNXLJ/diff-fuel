@@ -68,6 +68,9 @@ private:
   vector<BsplineOptimizer::Ptr> bspline_optimizers_;
 
   void updateTrajInfo();
+  double calcPathLength(const std::vector<Eigen::Vector3d>& path) const;
+  bool sampleInnerPtsFromPathPoints(const std::vector<Eigen::Vector3d>& path, const int piece_nums,
+                                    Eigen::MatrixXd& innerPs) const;
 
   // topology guided optimization
 
