@@ -35,6 +35,9 @@ public:
                          const Eigen::Vector3d& end_vel, const double& time_lb = -1);
   void planExploreTraj(const vector<Eigen::Vector3d>& tour, const Eigen::Vector3d& cur_vel,
                        const Eigen::Vector3d& cur_acc, const double& time_lb = -1);
+  bool planExploreTrajMinco(const std::vector<Eigen::Vector3d>& truncated_path,
+                            const Eigen::Vector3d& start_vel,
+                            const Eigen::Vector3d& start_acc, const double& time_lb);
   bool planGlobalTraj(const Eigen::Vector3d& start_pos);
   bool topoReplan(bool collide);
 

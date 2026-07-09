@@ -9,6 +9,9 @@
 #include <pcl_conversions/pcl_conversions.h>
 #include <visualization_msgs/Marker.h>
 
+#include <algorithm>
+#include <cmath>
+
 namespace fast_planner {
 // SECTION interfaces for setup and query
 
@@ -181,6 +184,90 @@ bool FastPlannerManager::sampleInnerPtsFromPathPoints(
   ROS_INFO("[FUEL_MINCO] Sampled %d inner points from %zu path points, path_len=%.6f, "
            "piece_nums=%d, segment_len=%.6f",
            inner_num, path.size(), path_len, piece_nums, segment_len);
+  return true;
+}
+
+bool FastPlannerManager::planExploreTrajMinco(
+    const std::vector<Eigen::Vector3d>& truncated_path, const Eigen::Vector3d& start_vel,
+    const Eigen::Vector3d& start_acc, const double& time_lb) {
+  if (!poly_traj_optimizer_) {
+    ROS_ERROR("[FUEL_MINCO] PolyTrajOptimizer is not initialized.");
+    minco_data_.valid_ = false;
+    return false;
+  }
+
+  if (truncated_path.size() < 2) {
+    ROS_ERROR("[FUEL_MINCO] truncated_path too short: path_size=%zu", truncated_path.size());
+    minco_data_.valid_ = false;
+    return false;
+  }
+
+  const Eigen::Vector3d start_pos = truncated_path.front();
+  const Eigen::Vector3d target_pos = truncated_path.back();
+
+  const double path_len = calcPathLength(truncated_path);
+  if (path_len <= 1e-6) {
+    ROS_ERROR("[FUEL_MINCO] Invalid path length: path_size=%zu, path_len=%.6f",
+              truncated_path.size(), path_len);
+    minco_data_.valid_ = false;
+    return false;
+  }
+
+  if (pp_.polyTraj_piece_length_ <= 1e-6) {
+    ROS_ERROR("[FUEL_MINCO] Invalid polyTraj_piece_length: %.6f",
+              pp_.polyTraj_piece_length_);
+    minco_data_.valid_ = false;
+    return false;
+  }
+
+  int piece_nums = static_cast<int>(std::ceil(path_len / pp_.polyTraj_piece_length_));
+  piece_nums = std::max(piece_nums, 2);
+
+  Eigen::MatrixXd innerPs;
+  if (!sampleInnerPtsFromPathPoints(truncated_path, piece_nums, innerPs)) {
+    ROS_ERROR("[FUEL_MINCO] Failed to sample inner points: path_size=%zu, path_len=%.6f, "
+              "piece_nums=%d",
+              truncated_path.size(), path_len, piece_nums);
+    minco_data_.valid_ = false;
+    return false;
+  }
+
+  Eigen::Matrix3d headState, tailState;
+  headState << start_pos, start_vel, start_acc;
+  tailState << target_pos, Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero();
+
+  const double safe_max_vel = std::max(pp_.max_vel_, 1e-3);
+  const double base_time = path_len / safe_max_vel;
+  double total_time = std::max(base_time, time_lb + 0.1);
+  total_time = std::max(total_time, static_cast<double>(piece_nums) * 0.1);
+
+  Eigen::VectorXd piece_dur_vec =
+      Eigen::VectorXd::Constant(piece_nums, total_time / static_cast<double>(piece_nums));
+
+  double final_cost = 0.0;
+  poly_traj_optimizer_->setIfTouchGoal(true);
+  const bool success = poly_traj_optimizer_->optimizeTrajectory(
+      headState, tailState, innerPs, piece_dur_vec, final_cost);
+
+  if (!success) {
+    minco_data_.valid_ = false;
+    ROS_WARN("[FUEL_MINCO] PolyTrajOptimizer failed.");
+    return false;
+  }
+
+  poly_traj::Trajectory traj = poly_traj_optimizer_->getMinJerkOpt().getTraj();
+  minco_data_.traj_ = traj;
+  minco_data_.duration_ = minco_data_.traj_.getTotalDuration();
+  minco_data_.start_time_ = ros::Time::now();
+  minco_data_.start_pos_ = start_pos;
+  minco_data_.traj_id_ += 1;
+  minco_data_.valid_ = true;
+
+  ROS_INFO("[FUEL_MINCO] MINCO trajectory generated: path_size=%zu, path_len=%.3f, "
+           "piece_nums=%d, inner_pts=%d, total_time=%.3f, duration=%.3f, cost=%.3f",
+           truncated_path.size(), path_len, piece_nums, static_cast<int>(innerPs.cols()),
+           total_time, minco_data_.duration_, final_cost);
+
   return true;
 }
 
