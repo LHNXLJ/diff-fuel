@@ -39,6 +39,7 @@ add_library( path_searching
     # src/astar.cpp
     src/astar2.cpp
     src/topo_prm.cpp
+    src/dyn_a_star.cpp
     )
 target_link_libraries( path_searching
     ${catkin_LIBRARIES} 
