@@ -336,13 +336,24 @@ bool FastPlannerManager::planExploreTrajMinco(
   headState << start_pos, start_vel, start_acc;
   tailState << target_pos, Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero();
 
-  const double safe_max_vel = std::max(pp_.max_vel_, 1e-3);
-  const double base_time = path_len / safe_max_vel;
-  double total_time = std::max(base_time, time_lb + 0.1);
-  total_time = std::max(total_time, static_cast<double>(piece_nums) * 0.1);
+  const double min_piece_time = 0.7;
+  const double default_nominal_vel = 0.6;
+
+  double nominal_vel = default_nominal_vel;
+  if (pp_.max_vel_ > 1e-3) {
+    nominal_vel = std::min(default_nominal_vel, 0.5 * pp_.max_vel_);
+  }
+  nominal_vel = std::max(0.3, nominal_vel);
+
+  double total_time = path_len / nominal_vel;
+  total_time = std::max(total_time, time_lb + 0.8);
+  total_time = std::max(total_time, static_cast<double>(piece_nums) * min_piece_time);
 
   Eigen::VectorXd piece_dur_vec =
       Eigen::VectorXd::Constant(piece_nums, total_time / static_cast<double>(piece_nums));
+  ROS_INFO("[FUEL_MINCO] time allocation: path_len=%.3f, nominal_vel=%.3f, piece_nums=%d, "
+           "total_time=%.3f, piece_dt=%.3f",
+           path_len, nominal_vel, piece_nums, total_time, total_time / piece_nums);
 
   double final_cost = 0.0;
   poly_traj_optimizer_->setIfTouchGoal(true);
@@ -357,6 +368,7 @@ bool FastPlannerManager::planExploreTrajMinco(
     optimized = true;
   } else {
     ROS_WARN("[FUEL_MINCO] PolyTrajOptimizer failed, fallback to raw MinJerkOpt.");
+    final_cost = 0.0;
     poly_traj::MinJerkOpt fallback_mjo;
     fallback_mjo.reset(headState, tailState, piece_nums);
     fallback_mjo.generate(innerPs, piece_dur_vec);
