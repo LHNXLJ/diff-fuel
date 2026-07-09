@@ -213,6 +213,78 @@ bool FastPlannerManager::sampleInnerPtsFromPathPoints(
   return true;
 }
 
+bool FastPlannerManager::sampleInnerPtsByArcLengthInterpolation(
+    const std::vector<Eigen::Vector3d>& path, const int piece_nums, Eigen::MatrixXd& innerPs) const {
+  innerPs.resize(3, 0);
+
+  const double path_len = calcPathLength(path);
+  const int inner_num = piece_nums - 1;
+
+  auto logFailure = [&]() {
+    ROS_ERROR("[FUEL_MINCO] Failed to interpolate inner points: need=%d, path_size=%zu, "
+              "path_len=%.6f, piece_nums=%d",
+              std::max(inner_num, 0), path.size(), path_len, piece_nums);
+  };
+
+  if (path.size() < 2) {
+    logFailure();
+    return false;
+  }
+  if (piece_nums < 2) {
+    logFailure();
+    return false;
+  }
+  if (path_len <= 1e-6) {
+    logFailure();
+    return false;
+  }
+
+  innerPs.resize(3, inner_num);
+
+  for (int k = 1; k <= inner_num; ++k) {
+    const double target_s = path_len * static_cast<double>(k) / static_cast<double>(piece_nums);
+    double accum_len = 0.0;
+    bool found = false;
+
+    for (size_t i = 1; i < path.size(); ++i) {
+      const Eigen::Vector3d segment = path[i] - path[i - 1];
+      const double segment_len = segment.norm();
+      if (segment_len <= 1e-6) {
+        continue;
+      }
+
+      const double next_accum_len = accum_len + segment_len;
+      if (target_s <= next_accum_len + 1e-9) {
+        double ratio = (target_s - accum_len) / segment_len;
+        ratio = std::max(0.0, std::min(1.0, ratio));
+        const Eigen::Vector3d inner_point = path[i - 1] + ratio * segment;
+        if (!inner_point.allFinite()) {
+          logFailure();
+          innerPs.resize(3, 0);
+          return false;
+        }
+
+        innerPs.col(k - 1) = inner_point;
+        found = true;
+        break;
+      }
+
+      accum_len = next_accum_len;
+    }
+
+    if (!found) {
+      logFailure();
+      innerPs.resize(3, 0);
+      return false;
+    }
+  }
+
+  ROS_INFO("[FUEL_MINCO] Interpolated %d inner points from %zu path points, path_len=%.3f, "
+           "piece_nums=%d",
+           inner_num, path.size(), path_len, piece_nums);
+  return true;
+}
+
 bool FastPlannerManager::planExploreTrajMinco(
     const std::vector<Eigen::Vector3d>& truncated_path, const Eigen::Vector3d& start_vel,
     const Eigen::Vector3d& start_acc, const double& time_lb) {
@@ -247,13 +319,15 @@ bool FastPlannerManager::planExploreTrajMinco(
   }
 
   int piece_nums = static_cast<int>(std::ceil(path_len / pp_.polyTraj_piece_length_));
-  piece_nums = std::max(piece_nums, 2);
+  const int min_piece_nums = 3;
+  piece_nums = std::max(piece_nums, min_piece_nums);
 
   Eigen::MatrixXd innerPs;
-  if (!sampleInnerPtsFromPathPoints(truncated_path, piece_nums, innerPs)) {
-    ROS_ERROR("[FUEL_MINCO] Failed to sample inner points: path_size=%zu, path_len=%.6f, "
-              "piece_nums=%d",
-              truncated_path.size(), path_len, piece_nums);
+  ROS_INFO("[FUEL_MINCO] use arc-length interpolation sampling, path_size=%zu, path_len=%.3f, "
+           "piece_nums=%d",
+           truncated_path.size(), path_len, piece_nums);
+  if (!sampleInnerPtsByArcLengthInterpolation(truncated_path, piece_nums, innerPs)) {
+    ROS_ERROR("[FUEL_MINCO] Failed to interpolate inner points.");
     minco_data_.valid_ = false;
     return false;
   }
