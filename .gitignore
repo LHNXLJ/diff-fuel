@@ -1,0 +1,31 @@
+cat > .gitignore <<'EOF'
+# Catkin generated files
+build/
+devel/
+install/
+logs/
+
+# CMake generated files
+**/CMakeFiles/
+**/CMakeCache.txt
+**/Makefile
+**/cmake_install.cmake
+
+# Compile outputs
+**/*.o
+**/*.a
+**/*.so
+**/*.pyc
+
+# Editor/cache
+.vscode/
+.cursor/
+.cache/
+*.log
+
+# Large ROS data
+*.bag
+*.pcd
+*.bt
+.catkin_workspace
+compile_commands.json
