@@ -161,11 +161,37 @@ bool FastPlannerManager::sampleInnerPtsFromPathPoints(
   double accum_len = 0.0;
   int next_k = 1;
 
-  for (size_t i = 1; i + 1 < path.size() && next_k <= inner_num; ++i) {
+  auto alreadySampled = [&](const Eigen::Vector3d& pt) {
+    for (const auto& sampled_pt : sampled) {
+      if ((sampled_pt - pt).norm() < 1e-9) return true;
+    }
+    return false;
+  };
+
+  for (size_t i = 1; i < path.size() && next_k <= inner_num; ++i) {
     accum_len += (path[i] - path[i - 1]).norm();
 
     if (accum_len + 1e-9 >= static_cast<double>(next_k) * segment_len) {
-      sampled.push_back(path[i]);
+      Eigen::Vector3d candidate;
+      if (i < path.size() - 1) {
+        candidate = path[i];
+      } else {
+        if (path.size() < 3) {
+          logFailure(static_cast<int>(sampled.size()));
+          innerPs.resize(3, 0);
+          return false;
+        }
+        candidate = path[path.size() - 2];
+        ROS_WARN("[FUEL_MINCO] Threshold reached at terminal segment, fallback to last internal "
+                 "point.");
+      }
+
+      if (alreadySampled(candidate)) {
+        logFailure(static_cast<int>(sampled.size()));
+        innerPs.resize(3, 0);
+        return false;
+      }
+      sampled.push_back(candidate);
       ++next_k;
     }
   }
