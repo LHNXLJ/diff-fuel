@@ -272,7 +272,15 @@ int FastExplorationManager::planExploreMotion(
       truncated_path.push_back(cur_pt);
     }
     ed_->next_goal_ = truncated_path.back();
-    planner_manager_->planExploreTraj(truncated_path, vel, acc, time_lb);
+    ROS_INFO("[FUEL_MINCO] call planExploreTrajMinco");
+    ROS_INFO("[FUEL_MINCO] truncated_path size=%zu", truncated_path.size());
+    // planner_manager_->planExploreTraj(truncated_path, vel, acc, time_lb);
+    if (!planner_manager_->planExploreTrajMinco(truncated_path, vel, acc, time_lb)) {
+      ROS_ERROR("[FUEL_MINCO] planExploreTrajMinco failed.");
+      return FAIL;
+    }
+    ROS_INFO("[FUEL_MINCO] minco duration=%.3f, traj_id=%d",
+             planner_manager_->minco_data_.duration_, planner_manager_->minco_data_.traj_id_);
     // if (!planner_manager_->kinodynamicReplan(
     //         pos, vel, acc, ed_->next_goal_, Vector3d(0, 0, 0), time_lb))
     //   return FAIL;
@@ -290,15 +298,18 @@ int FastExplorationManager::planExploreMotion(
   //     return FAIL;
   // }
 
-  if (planner_manager_->local_data_.position_traj_.getTimeSum() < time_lb - 0.1)
-    ROS_ERROR("Lower bound not satified!");
+  // B-spline time lower-bound check is bypassed while using MINCO position trajectory.
+  // if (planner_manager_->local_data_.position_traj_.getTimeSum() < time_lb - 0.1)
+  //   ROS_ERROR("Lower bound not satified!");
 
-  planner_manager_->planYawExplore(yaw, next_yaw, true, ep_->relax_time_);
+  // Yaw B-spline planning is bypassed in the first MINCO stage. The EGO-style traj_server will
+  // calculate yaw from the published PolyTraj later.
+  // planner_manager_->planYawExplore(yaw, next_yaw, true, ep_->relax_time_);
 
   double traj_plan_time = (ros::Time::now() - t1).toSec();
   t1 = ros::Time::now();
 
-  double yaw_time = (ros::Time::now() - t1).toSec();
+  double yaw_time = 0.0;
   ROS_WARN("Traj: %lf, yaw: %lf", traj_plan_time, yaw_time);
   double total = (ros::Time::now() - t2).toSec();
   ROS_WARN("Total time: %lf", total);
