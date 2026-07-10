@@ -454,18 +454,41 @@ bool FastPlannerManager::planExploreTrajMinco(
            path_len, nominal_vel, piece_nums, total_time, total_time / piece_nums);
 
   double final_cost = 0.0;
-  poly_traj_optimizer_->setIfTouchGoal(true);
-  const bool success = poly_traj_optimizer_->optimizeTrajectory(
-      headState, tailState, innerPs, piece_dur_vec, final_cost);
-
   poly_traj::Trajectory result_traj;
   bool optimized = false;
+  bool success = false;
+
+  poly_traj_optimizer_->setIfTouchGoal(true);
+
+  poly_traj::MinJerkOpt init_mjo;
+  init_mjo.reset(headState, tailState, piece_nums);
+  init_mjo.generate(innerPs, piece_dur_vec);
+
+  std::vector<std::pair<int, int>> init_segments;
+  const auto init_check_ret =
+      poly_traj_optimizer_->finelyCheckAndSetConstraintPoints(init_segments, init_mjo, true);
+
+  ROS_WARN("[FUEL_MINCO] init finelyCheckAndSetConstraintPoints ret=%d, segments=%zu",
+           static_cast<int>(init_check_ret), init_segments.size());
+
+  ROS_WARN("[FUEL_MINCO] Ready to call PolyTrajOptimizer: init_check_ret=%d, segments=%zu, "
+           "piece_nums=%d, inner_pts=%d",
+           static_cast<int>(init_check_ret), init_segments.size(), piece_nums,
+           static_cast<int>(innerPs.cols()));
+
+  if (init_check_ret != ego_planner::PolyTrajOptimizer::CHK_RET::ERR) {
+    success = poly_traj_optimizer_->optimizeTrajectory(
+        headState, tailState, innerPs, piece_dur_vec, final_cost);
+  } else {
+    ROS_WARN("[FUEL_MINCO] Skip PolyTrajOptimizer because init finelyCheck returned ERR.");
+  }
+
   if (success) {
     ROS_INFO("[FUEL_MINCO] PolyTrajOptimizer succeeded.");
     result_traj = poly_traj_optimizer_->getMinJerkOpt().getTraj();
     optimized = true;
   } else {
-    ROS_WARN("[FUEL_MINCO] PolyTrajOptimizer failed, fallback to raw MinJerkOpt.");
+    ROS_WARN("[FUEL_MINCO] PolyTrajOptimizer failed or skipped, fallback to raw MinJerkOpt.");
     final_cost = 0.0;
     poly_traj::MinJerkOpt fallback_mjo;
     fallback_mjo.reset(headState, tailState, piece_nums);

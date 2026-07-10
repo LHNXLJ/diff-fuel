@@ -144,6 +144,7 @@
     <param name="manager/use_optimization" value="true" type="bool"/>
     <param name="manager/use_active_perception" value="true" type="bool"/>
     <param name="manager/min_time" value="true" type="bool"/>
+    <param name="manager/polyTraj_piece_length" value="1.5" type="double"/>
 
   <!-- kinodynamic path searching -->
     <param name="search/max_tau" value="0.8" type="double"/>
@@ -179,6 +180,20 @@
     <param name="optimization/dist0" value="0.7" type="double"/>
     <param name="optimization/max_vel" value="$(arg max_vel)" type="double"/>
     <param name="optimization/max_acc" value="$(arg max_acc)" type="double"/>
+
+    <!-- MINCO / EGO PolyTrajOptimizer parameters -->
+    <param name="optimization/constraint_points_perPiece" value="5" type="int"/>
+    <param name="optimization/weight_obstacle" value="0.0" type="double"/>
+    <param name="optimization/weight_obstacle_soft" value="0.0" type="double"/>
+    <param name="optimization/weight_swarm" value="0.0" type="double"/>
+    <param name="optimization/weight_feasibility" value="10000.0" type="double"/>
+    <param name="optimization/weight_sqrvariance" value="0.0" type="double"/>
+    <param name="optimization/weight_time" value="10.0" type="double"/>
+    <param name="optimization/obstacle_clearance" value="0.10" type="double"/>
+    <param name="optimization/obstacle_clearance_soft" value="0.50" type="double"/>
+    <param name="optimization/swarm_clearance" value="0.15" type="double"/>
+    <param name="optimization/max_jer" value="4.0" type="double"/>
+
     <param name="optimization/algorithm1" value="15" type="int"/>
     <param name="optimization/algorithm2" value="11" type="int"/>
     <param name="optimization/max_iteration_num1" value="2" type="int"/>

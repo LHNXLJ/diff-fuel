@@ -15,9 +15,17 @@ namespace ego_planner
       const Eigen::MatrixXd &initInnerPts, const Eigen::VectorXd &initT,
       double &final_cost)
   {
+    ROS_WARN("[FUEL_MINCO_OPT] optimizeTrajectory ENTER: inner_cols=%d, T_size=%ld, total_T=%.3f, "
+             "start_vel_norm=%.3f, tail_vel_norm=%.3f",
+             static_cast<int>(initInnerPts.cols()), static_cast<long>(initT.size()), initT.sum(),
+             iniState.col(1).norm(), finState.col(1).norm());
+
     if (initInnerPts.cols() != (initT.size() - 1))
     {
       ROS_ERROR("initInnerPts.cols() != (initT.size()-1)");
+      ROS_ERROR("[FUEL_MINCO_OPT] Return false: dimension mismatch, inner_cols=%d, expected=%ld, T_size=%ld",
+                static_cast<int>(initInnerPts.cols()), static_cast<long>(initT.size() - 1),
+                static_cast<long>(initT.size()));
       return false;
     }
 
@@ -73,6 +81,11 @@ namespace ego_planner
       t2 = ros::Time::now();
       double time_ms = (t2 - t1).toSec() * 1000;
       double total_time_ms = (t2 - t0).toSec() * 1000;
+      const double opt_duration = jerkOpt_.getTraj().getTotalDuration();
+      ROS_WARN("[FUEL_MINCO_OPT] LBFGS finished: result=%d, msg=%s, final_cost=%.6f, iter_num=%d, "
+               "restart=%d, rebound=%d, duration=%.3f",
+               result, lbfgs::lbfgs_strerror(result), final_cost, iter_num_, restart_nums,
+               rebound_times, opt_duration);
 
       /* ---------- get result and check collision ---------- */
       if (result == lbfgs::LBFGS_CONVERGENCE ||
@@ -90,14 +103,19 @@ namespace ego_planner
         }
         if (!flag_swarm_too_close)
         {
-          if (finelyCheckAndSetConstraintPoints(segments_nouse, jerkOpt_, false) == CHK_RET::OBS_FREE)
+          const CHK_RET fine_ret =
+              finelyCheckAndSetConstraintPoints(segments_nouse, jerkOpt_, false);
+          ROS_WARN("[FUEL_MINCO_OPT] Fine collision check ret=%d", static_cast<int>(fine_ret));
+          if (fine_ret == CHK_RET::OBS_FREE)
           {
+            ROS_WARN("[FUEL_MINCO_OPT] Fine collision check passed: OBS_FREE.");
 
             flag_success = true;
             PRINTF_COND("\033[32miter=%d,time(ms)=%5.3f,total_t(ms)=%5.3f,cost=%5.3f\n\033[0m", iter_num_, time_ms, total_time_ms, final_cost);
           }
           else
           {
+            ROS_WARN("[FUEL_MINCO_OPT] Fine collision check failed: ret=%d", static_cast<int>(fine_ret));
             // A not-blank return value means collision to obstales
             flag_still_unsafe = true;
             restart_nums++;
@@ -106,6 +124,7 @@ namespace ego_planner
         }
         else
         {
+          ROS_WARN("[FUEL_MINCO_OPT] Swarm too close, optimization not accepted.");
           PRINTF_COND("Swarm clearance not satisfied, keep optimizing. iter=%d,time(ms)=%5.3f, wei_swarm_mod_=%f\n", iter_num_, time_ms, wei_swarm_mod_);
           flag_still_unsafe = true;
           restart_nums++;
@@ -122,10 +141,17 @@ namespace ego_planner
       {
         PRINTF_COND("iter=%d, time(ms)=%f, error\n", iter_num_, time_ms);
         ROS_WARN_COND(VERBOSE_OUTPUT, "Solver error. Return = %d, %s. Skip this planning.", result, lbfgs::lbfgs_strerror(result));
+        ROS_ERROR("[FUEL_MINCO_OPT] LBFGS unacceptable result: result=%d, msg=%s, final_cost=%.6f, flag_success=false",
+                  result, lbfgs::lbfgs_strerror(result), final_cost);
       }
 
     } while ((flag_still_unsafe && restart_nums < 3) ||
              (flag_force_return && force_stop_type_ == STOP_FOR_REBOUND && rebound_times <= 20));
+
+    ROS_WARN("[FUEL_MINCO_OPT] optimizeTrajectory EXIT: flag_success=%s, final_cost=%.6f, total_T=%.3f, "
+             "force_stop_type=%d",
+             flag_success ? "true" : "false", final_cost, initT.sum(),
+             static_cast<int>(force_stop_type_));
 
     return flag_success;
   }
@@ -162,6 +188,8 @@ namespace ego_planner
           if (pts_check.size() <= 0)
           {
             ROS_ERROR("Failed to get points list to check (0x02). pts_check.size()=%d", (int)pts_check.size());
+            ROS_ERROR("[FUEL_MINCO_OPT] computePointsToCheck return false: pts_check_size=%zu, touch_goal=%s, cps_num=%d",
+                      pts_check.size(), touch_goal_ ? "true" : "false", cps_num_prePiece_);
             return false;
           }
           else
@@ -172,6 +200,8 @@ namespace ego_planner
         else
         {
           ROS_ERROR("Failed to get points list to check (0x01). touch_goal_=%d, pts_check.size()=%d", touch_goal_, (int)pts_check.size());
+          ROS_ERROR("[FUEL_MINCO_OPT] computePointsToCheck return false: pts_check_size=%zu, touch_goal=%s, cps_num=%d",
+                    pts_check.size(), touch_goal_ ? "true" : "false", cps_num_prePiece_);
           pts_check.clear();
           return false;
         }
@@ -607,6 +637,7 @@ namespace ego_planner
         if (j >= cps_.cp_size) // fail to get the obs free point
         {
           ROS_WARN("Local target in collision, skip this planning.");
+          ROS_ERROR("[FUEL_MINCO_OPT] roughlyCheckConstraintPoints return false: local target in collision, force_stop_type=STOP_FOR_ERROR.");
 
           force_stop_type_ = STOP_FOR_ERROR;
           return false;
@@ -1644,6 +1675,12 @@ namespace ego_planner
     nh.param("optimization/max_vel", max_vel_, -1.0);
     nh.param("optimization/max_acc", max_acc_, -1.0);
     nh.param("optimization/max_jer", max_jer_, -1.0);
+
+    ROS_WARN("[FUEL_MINCO_OPT] Params loaded: cps_num=%d, wei_obs=%.3f, wei_obs_soft=%.3f, wei_swarm=%.3f, "
+             "wei_feas=%.3f, wei_sqrvar=%.3f, wei_time=%.3f, obs_clearance=%.3f, obs_clearance_soft=%.3f, "
+             "swarm_clearance=%.3f, max_jer=%.3f",
+             cps_num_prePiece_, wei_obs_, wei_obs_soft_, wei_swarm_, wei_feas_, wei_sqrvar_, wei_time_,
+             obs_clearance_, obs_clearance_soft_, swarm_clearance_, max_jer_);
   }
 
   void PolyTrajOptimizer::setEnvironment(const GridMap::Ptr &map)
