@@ -66,6 +66,7 @@ private:
   GridMap::Ptr grid_map_;
   ego_planner::PolyTrajOptimizer::Ptr poly_traj_optimizer_;
   ego_planner::SwarmTrajData empty_swarm_traj_;
+  ros::Publisher minco_debug_pub_;
 
   unique_ptr<KinodynamicAstar> kino_path_finder_;
   vector<BsplineOptimizer::Ptr> bspline_optimizers_;
@@ -76,6 +77,9 @@ private:
                                     Eigen::MatrixXd& innerPs) const;
   bool sampleInnerPtsByArcLengthInterpolation(const std::vector<Eigen::Vector3d>& path,
                                               const int piece_nums, Eigen::MatrixXd& innerPs) const;
+  void publishMincoDebugVisualization(const std::vector<Eigen::Vector3d>& truncated_path,
+                                      const Eigen::MatrixXd& innerPs,
+                                      const poly_traj::Trajectory& traj, const bool optimized);
 
   // topology guided optimization
 

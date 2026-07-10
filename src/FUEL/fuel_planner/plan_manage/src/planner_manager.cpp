@@ -68,11 +68,14 @@ void FastPlannerManager::initPlanModules(ros::NodeHandle& nh) {
   poly_traj_optimizer_->setSwarmTrajs(&empty_swarm_traj_);
   poly_traj_optimizer_->setDroneId(pp_.drone_id_);
   poly_traj_optimizer_->setUseMultitopologyTrajs(pp_.use_multitopology_trajs_);
+  minco_debug_pub_ =
+      nh.advertise<visualization_msgs::Marker>("/planning_vis/minco_debug", 20);
 
   minco_data_.valid_ = false;
   minco_data_.traj_id_ = 0;
 
   ROS_INFO("[FUEL_MINCO] PolyTrajOptimizer initialized.");
+  ROS_INFO("[FUEL_MINCO] MINCO debug visualization topic: /planning_vis/minco_debug");
 
   if (use_geometric_path) {
     path_finder_.reset(new Astar);
@@ -285,6 +288,101 @@ bool FastPlannerManager::sampleInnerPtsByArcLengthInterpolation(
   return true;
 }
 
+void FastPlannerManager::publishMincoDebugVisualization(
+    const std::vector<Eigen::Vector3d>& truncated_path, const Eigen::MatrixXd& innerPs,
+    const poly_traj::Trajectory& traj, const bool optimized) {
+  auto fillBasicMarker = [](visualization_msgs::Marker& marker, const std::string& ns, const int id,
+                            const int type, const Eigen::Vector3d& scale,
+                            const Eigen::Vector4d& color) {
+    marker.header.frame_id = "world";
+    marker.header.stamp = ros::Time::now();
+    marker.ns = ns;
+    marker.id = id;
+    marker.type = type;
+    marker.action = visualization_msgs::Marker::ADD;
+    marker.pose.orientation.w = 1.0;
+    marker.lifetime = ros::Duration(0.0);
+    marker.scale.x = scale.x();
+    marker.scale.y = scale.y();
+    marker.scale.z = scale.z();
+    marker.color.r = color.x();
+    marker.color.g = color.y();
+    marker.color.b = color.z();
+    marker.color.a = color.w();
+  };
+
+  auto toPoint = [](const Eigen::Vector3d& point, const double z_offset) {
+    geometry_msgs::Point ros_point;
+    ros_point.x = point.x();
+    ros_point.y = point.y();
+    ros_point.z = point.z() + z_offset;
+    return ros_point;
+  };
+
+  visualization_msgs::Marker raw_path_marker;
+  fillBasicMarker(raw_path_marker, "minco_truncated_path", 0, visualization_msgs::Marker::LINE_STRIP,
+                  Eigen::Vector3d(0.05, 0.05, 0.05), Eigen::Vector4d(0.0, 0.2, 1.0, 1.0));
+  if (truncated_path.size() >= 2) {
+    for (const auto& point : truncated_path) {
+      if (point.allFinite()) raw_path_marker.points.push_back(toPoint(point, 0.03));
+    }
+    minco_debug_pub_.publish(raw_path_marker);
+  }
+
+  visualization_msgs::Marker inner_points_marker;
+  fillBasicMarker(inner_points_marker, "minco_inner_points", 1,
+                  visualization_msgs::Marker::SPHERE_LIST, Eigen::Vector3d(0.18, 0.18, 0.18),
+                  Eigen::Vector4d(1.0, 1.0, 0.0, 1.0));
+  if (innerPs.cols() > 0) {
+    for (int i = 0; i < innerPs.cols(); ++i) {
+      const Eigen::Vector3d point = innerPs.col(i);
+      if (point.allFinite()) inner_points_marker.points.push_back(toPoint(point, 0.06));
+    }
+    minco_debug_pub_.publish(inner_points_marker);
+  }
+
+  const double duration = traj.getTotalDuration();
+  if (duration <= 1e-6) {
+    ROS_WARN("[FUEL_MINCO] Skip MINCO traj visualization because duration is invalid.");
+  } else {
+    visualization_msgs::Marker traj_marker;
+    const std::string ns = optimized ? "minco_traj_optimized" : "minco_traj_fallback";
+    const Eigen::Vector4d color =
+        optimized ? Eigen::Vector4d(0.0, 1.0, 0.0, 1.0) : Eigen::Vector4d(1.0, 0.35, 0.0, 1.0);
+    fillBasicMarker(traj_marker, ns, 2, visualization_msgs::Marker::LINE_STRIP,
+                    Eigen::Vector3d(0.08, 0.08, 0.08), color);
+
+    const double dt = 0.05;
+    for (double t = 0.0; t <= duration; t += dt) {
+      const Eigen::Vector3d point = traj.getPos(t);
+      if (point.allFinite()) traj_marker.points.push_back(toPoint(point, 0.09));
+    }
+    const Eigen::Vector3d end_point = traj.getPos(duration);
+    if (end_point.allFinite()) traj_marker.points.push_back(toPoint(end_point, 0.09));
+    minco_debug_pub_.publish(traj_marker);
+  }
+
+  visualization_msgs::Marker start_goal_marker;
+  fillBasicMarker(start_goal_marker, "minco_start_goal", 3,
+                  visualization_msgs::Marker::SPHERE_LIST, Eigen::Vector3d(0.22, 0.22, 0.22),
+                  Eigen::Vector4d(1.0, 0.0, 1.0, 1.0));
+  if (truncated_path.size() >= 2) {
+    if (truncated_path.front().allFinite()) {
+      start_goal_marker.points.push_back(toPoint(truncated_path.front(), 0.12));
+    }
+    if (truncated_path.back().allFinite()) {
+      start_goal_marker.points.push_back(toPoint(truncated_path.back(), 0.12));
+    }
+    minco_debug_pub_.publish(start_goal_marker);
+  }
+
+  ROS_INFO_THROTTLE(1.0,
+                    "[FUEL_MINCO] Published MINCO debug visualization: optimized=%s, raw_pts=%zu, "
+                    "inner_pts=%d, traj_duration=%.3f",
+                    optimized ? "true" : "false", truncated_path.size(),
+                    static_cast<int>(innerPs.cols()), duration);
+}
+
 bool FastPlannerManager::planExploreTrajMinco(
     const std::vector<Eigen::Vector3d>& truncated_path, const Eigen::Vector3d& start_vel,
     const Eigen::Vector3d& start_acc, const double& time_lb) {
@@ -388,6 +486,7 @@ bool FastPlannerManager::planExploreTrajMinco(
   minco_data_.start_pos_ = start_pos;
   minco_data_.traj_id_ += 1;
   minco_data_.valid_ = true;
+  publishMincoDebugVisualization(truncated_path, innerPs, minco_data_.traj_, optimized);
 
   ROS_INFO("[FUEL_MINCO] MINCO trajectory generated: optimized=%s, path_size=%zu, "
            "path_len=%.3f, piece_nums=%d, inner_pts=%d, total_time=%.3f, duration=%.3f, "
