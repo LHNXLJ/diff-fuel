@@ -42,6 +42,7 @@ void FastPlannerManager::initPlanModules(ros::NodeHandle& nh) {
   nh.param("manager/planning_horizon", pp_.planning_horizon_, 5.0);
   nh.param("manager/use_multitopology_trajs", pp_.use_multitopology_trajs_, false);
   nh.param("manager/drone_id", pp_.drone_id_, -1);
+  nh.param("manager/show_minco_planned_history", show_minco_planned_history_, false);
 
   bool use_geometric_path, use_kinodynamic_path, use_topo_path, use_optimization,
       use_active_perception;
@@ -321,7 +322,7 @@ void FastPlannerManager::publishMincoDebugVisualization(
 
   visualization_msgs::Marker raw_path_marker;
   fillBasicMarker(raw_path_marker, "minco_truncated_path", 0, visualization_msgs::Marker::LINE_STRIP,
-                  Eigen::Vector3d(0.05, 0.05, 0.05), Eigen::Vector4d(0.0, 0.2, 1.0, 1.0));
+                  Eigen::Vector3d(0.025, 0.025, 0.025), Eigen::Vector4d(0.55, 0.70, 0.90, 0.45));
   if (truncated_path.size() >= 2) {
     for (const auto& point : truncated_path) {
       if (point.allFinite()) raw_path_marker.points.push_back(toPoint(point, 0.03));
@@ -360,6 +361,38 @@ void FastPlannerManager::publishMincoDebugVisualization(
     const Eigen::Vector3d end_point = traj.getPos(duration);
     if (end_point.allFinite()) traj_marker.points.push_back(toPoint(end_point, 0.09));
     minco_debug_pub_.publish(traj_marker);
+
+    const double history_dt = 0.08;
+    for (double t = 0.0; t <= duration; t += history_dt) {
+      const Eigen::Vector3d point = traj.getPos(t);
+      if (!point.allFinite()) continue;
+      if (!minco_traj_history_points_.empty() &&
+          (point - minco_traj_history_points_.back()).norm() < 1e-3) {
+        continue;
+      }
+      minco_traj_history_points_.push_back(point);
+    }
+    if (end_point.allFinite()) {
+      if (minco_traj_history_points_.empty() ||
+          (end_point - minco_traj_history_points_.back()).norm() >= 1e-3) {
+        minco_traj_history_points_.push_back(end_point);
+      }
+    }
+    while (minco_traj_history_points_.size() > minco_traj_history_max_points_) {
+      minco_traj_history_points_.erase(minco_traj_history_points_.begin());
+    }
+  }
+
+  if (minco_traj_history_points_.size() >= 2 && show_minco_planned_history_) {
+    // Planned history, not executed trajectory. Use /planning/travel_traj for executed trace.
+    visualization_msgs::Marker history_marker;
+    fillBasicMarker(history_marker, "minco_planned_history", 10,
+                    visualization_msgs::Marker::LINE_STRIP, Eigen::Vector3d(0.025, 0.025, 0.025),
+                    Eigen::Vector4d(0.45, 0.45, 0.65, 0.35));
+    for (const auto& point : minco_traj_history_points_) {
+      if (point.allFinite()) history_marker.points.push_back(toPoint(point, 0.15));
+    }
+    minco_debug_pub_.publish(history_marker);
   }
 
   visualization_msgs::Marker start_goal_marker;
@@ -378,9 +411,10 @@ void FastPlannerManager::publishMincoDebugVisualization(
 
   ROS_INFO_THROTTLE(1.0,
                     "[FUEL_MINCO] Published MINCO debug visualization: optimized=%s, raw_pts=%zu, "
-                    "inner_pts=%d, traj_duration=%.3f",
+                    "inner_pts=%d, traj_duration=%.3f, history_pts=%zu",
                     optimized ? "true" : "false", truncated_path.size(),
-                    static_cast<int>(innerPs.cols()), duration);
+                    static_cast<int>(innerPs.cols()), duration,
+                    minco_traj_history_points_.size());
 }
 
 bool FastPlannerManager::planExploreTrajMinco(
@@ -400,6 +434,13 @@ bool FastPlannerManager::planExploreTrajMinco(
 
   const Eigen::Vector3d start_pos = truncated_path.front();
   const Eigen::Vector3d target_pos = truncated_path.back();
+
+  if (!minco_traj_history_points_.empty() &&
+      (start_pos - minco_traj_history_points_.back()).norm() > 3.0) {
+    ROS_WARN("[FUEL_MINCO] Clear MINCO traj history due to large jump: dist=%.3f",
+             (start_pos - minco_traj_history_points_.back()).norm());
+    minco_traj_history_points_.clear();
+  }
 
   const double path_len = calcPathLength(truncated_path);
   if (path_len <= 1e-6) {
@@ -431,8 +472,44 @@ bool FastPlannerManager::planExploreTrajMinco(
   }
 
   Eigen::Matrix3d headState, tailState;
+
+  Eigen::Vector3d tail_vel = Eigen::Vector3d::Zero();
+  Eigen::Vector3d tail_acc = Eigen::Vector3d::Zero();
+
+  double tail_speed = 0.35;
+  if (pp_.max_vel_ > 1e-3) {
+    tail_speed = std::min(0.35, 0.25 * pp_.max_vel_);
+  }
+
+  if (truncated_path.size() >= 2) {
+    Eigen::Vector3d tail_dir =
+        truncated_path.back() - truncated_path[truncated_path.size() - 2];
+
+    if (tail_dir.norm() > 1e-3) {
+      tail_dir.normalize();
+      tail_vel = tail_speed * tail_dir;
+    }
+  }
+
+  if (tail_vel.norm() < 1e-6) {
+    Eigen::Vector3d whole_dir = target_pos - start_pos;
+    if (whole_dir.norm() > 1e-3) {
+      whole_dir.normalize();
+      tail_vel = tail_speed * whole_dir;
+      ROS_WARN("[FUEL_MINCO] tail_vel fallback to whole-path direction, path_size=%zu",
+               truncated_path.size());
+    }
+  }
+
   headState << start_pos, start_vel, start_acc;
-  tailState << target_pos, Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero();
+  tailState << target_pos, tail_vel, tail_acc;
+
+  ROS_WARN("[FUEL_MINCO] boundary states: start_vel_norm=%.3f, tail_vel_norm=%.3f, tail_vel=(%.3f, %.3f, %.3f)",
+           start_vel.norm(),
+           tail_vel.norm(),
+           tail_vel.x(),
+           tail_vel.y(),
+           tail_vel.z());
 
   const double min_piece_time = 0.7;
   const double default_nominal_vel = 0.6;

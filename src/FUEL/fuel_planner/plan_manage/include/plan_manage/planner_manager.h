@@ -67,6 +67,9 @@ private:
   ego_planner::PolyTrajOptimizer::Ptr poly_traj_optimizer_;
   ego_planner::SwarmTrajData empty_swarm_traj_;
   ros::Publisher minco_debug_pub_;
+  bool show_minco_planned_history_ = false;
+  std::vector<Eigen::Vector3d> minco_traj_history_points_;
+  size_t minco_traj_history_max_points_ = 5000;
 
   unique_ptr<KinodynamicAstar> kino_path_finder_;
   vector<BsplineOptimizer::Ptr> bspline_optimizers_;

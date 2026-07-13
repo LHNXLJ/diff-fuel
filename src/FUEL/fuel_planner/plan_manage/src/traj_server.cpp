@@ -90,6 +90,44 @@ void displayTrajWithColor(vector<Eigen::Vector3d> path, double resolution, Eigen
   }
   traj_pub.publish(mk);
   ros::Duration(0.001).sleep();
+
+  // Continuous line overlay on the same /planning/travel_traj topic.
+  const int line_id = id + 1000;
+  visualization_msgs::Marker line_mk;
+  line_mk.header.frame_id = "world";
+  line_mk.header.stamp = ros::Time::now();
+  line_mk.ns = "executed_trace_line";
+  line_mk.id = line_id;
+  line_mk.action = visualization_msgs::Marker::DELETE;
+  traj_pub.publish(line_mk);
+
+  if (path.size() >= 2) {
+    line_mk.action = visualization_msgs::Marker::ADD;
+    line_mk.type = visualization_msgs::Marker::LINE_STRIP;
+    line_mk.pose.orientation.x = 0.0;
+    line_mk.pose.orientation.y = 0.0;
+    line_mk.pose.orientation.z = 0.0;
+    line_mk.pose.orientation.w = 1.0;
+    line_mk.color.r = color(0);
+    line_mk.color.g = color(1);
+    line_mk.color.b = color(2);
+    line_mk.color.a = color(3);
+    line_mk.scale.x = 0.05;
+    line_mk.scale.y = 0.0;
+    line_mk.scale.z = 0.0;
+    line_mk.lifetime = ros::Duration(0.0);
+    line_mk.points.clear();
+    for (int i = 0; i < int(path.size()); i++) {
+      pt.x = path[i](0);
+      pt.y = path[i](1);
+      pt.z = path[i](2);
+      line_mk.points.push_back(pt);
+    }
+    traj_pub.publish(line_mk);
+    ROS_INFO_THROTTLE(2.0, "[FUEL_MINCO_SERVER] Published executed traj: pts=%zu, with line strip.",
+                      path.size());
+  }
+  ros::Duration(0.001).sleep();
 }
 
 void drawFOV(const vector<Eigen::Vector3d>& list1, const vector<Eigen::Vector3d>& list2) {

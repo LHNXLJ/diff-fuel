@@ -185,16 +185,22 @@ void FastExplorationFSM::FSMCallback(const ros::TimerEvent& e) {
           return;
         }
 
-        if (t_cur >= duration) {
-          ROS_WARN("[FUEL_MINCO] MINCO traj fully executed, replan.");
+        const double replan_ratio = 0.70;
+        const double min_execute_time = 0.6;
+        const double replan_time =
+            std::max(min_execute_time, replan_ratio * duration);
+
+        if (t_cur >= replan_time) {
+          ROS_WARN("[FUEL_MINCO] MINCO traj reaches replan point: t=%.3f / %.3f, replan_time=%.3f",
+                   t_cur, duration, replan_time);
           transitState(PLAN_TRAJ, "FSM");
           return;
         }
 
-        ROS_WARN_THROTTLE(0.5, "[FUEL_MINCO] EXEC_TRAJ handled by MINCO branch: t=%.3f / %.3f",
-                          t_cur, duration);
-        ROS_DEBUG_THROTTLE(1.0, "[FUEL_MINCO] Executing MINCO traj: t=%.3f / %.3f", t_cur,
-                           duration);
+        ROS_WARN_THROTTLE(0.5,
+            "[FUEL_MINCO] EXEC_TRAJ handled by MINCO branch: t=%.3f / %.3f, replan_time=%.3f",
+            t_cur, duration, replan_time);
+
         return;
       }
 
